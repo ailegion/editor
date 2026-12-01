@@ -45,6 +45,10 @@ pub struct GitState {
     picker: BranchPicker,
     /// The ⋯ menu with fetch, pull and push.
     sync_menu: bool,
+    /// The menu beside the commit button, with "Commit & Push".
+    commit_menu: bool,
+    /// Push once the running commit has succeeded.
+    push_after_commit: bool,
 }
 
 /// The branch picker opened from the branch name, like Zed's.
@@ -75,6 +79,10 @@ pub enum Message {
     GenerateMessage,
     MessageGenerated(Result<String, String>),
     Commit,
+    /// Commit, then push if the commit succeeded.
+    CommitAndPush,
+    ToggleCommitMenu,
+    CloseCommitMenu,
     Committed(Result<(), String>),
     ToggleTreeView,
     ToggleDir(String),
@@ -252,7 +260,14 @@ pub fn update(state: &mut GitState, message: Message, cwd: PathBuf) -> Task<Mess
                 state.commit_message = text_editor::Content::with_text(&message);
             }
         }
+        Message::ToggleCommitMenu => state.commit_menu = !state.commit_menu,
+        Message::CloseCommitMenu => state.commit_menu = false,
+        Message::CommitAndPush => {
+            state.push_after_commit = can_commit(state);
+            return update(state, Message::Commit, cwd);
+        }
         Message::Commit => {
+            state.commit_menu = false;
             if !can_commit(state) {
                 return Task::none();
             }
@@ -265,10 +280,13 @@ pub fn update(state: &mut GitState, message: Message, cwd: PathBuf) -> Task<Mess
         }
         Message::Committed(result) => {
             state.committing = false;
+            let push = std::mem::take(&mut state.push_after_commit);
             match result {
                 Ok(()) => {
                     state.commit_message = text_editor::Content::new();
-                    return refresh(state, cwd);
+                    let refreshed = refresh(state, cwd.clone());
+                    if push { return Task::batch([refreshed, update(state, Message::Sync(remote::Sync::Push), cwd)]); }
+                    return refreshed;
                 }
                 Err(err) => state.error = Some(err),
             }
@@ -459,6 +477,16 @@ pub fn view<'a>(state: &'a GitState, selected: Option<&str>) -> Element<'a, Mess
         button(text(if state.committing { "Working..." } else { "Commit" }).size(13))
             .padding([8, 12])
             .on_press_maybe(can_commit(state).then_some(Message::Commit)),
+        iced_aw::DropDown::new(
+            crate::icon_control(lucide_icons::Icon::ChevronDown, "More commit actions", Some(Message::ToggleCommitMenu), state.commit_menu),
+            container(column![
+                button(text("Commit").size(13)).width(Length::Fill).padding([4, 10]).style(crate::flat_button_style)
+                    .on_press_maybe(can_commit(state).then_some(Message::Commit)),
+                button(text("Commit & Push").size(13)).width(Length::Fill).padding([4, 10]).style(crate::flat_button_style)
+                    .on_press_maybe(can_commit(state).then_some(Message::CommitAndPush)),
+            ].spacing(1)).padding(4).style(crate::overlay_style),
+            state.commit_menu,
+        ).width(140).alignment(iced_aw::drop_down::Alignment::Bottom).on_dismiss(Message::CloseCommitMenu),
     ].spacing(6).align_y(iced::Alignment::Center));
     let to_stage: Vec<ChangedFile> = state.status.files.iter().filter(|file| file.unstaged() || !file.staged()).cloned().collect();
     let to_unstage: Vec<ChangedFile> = state.status.files.iter().filter(|file| file.staged()).cloned().collect();
@@ -868,6 +896,40 @@ mod tests {
         assert!(can_commit(&state));
         state.commit_message = text_editor::Content::with_text(" \n \n");
         assert!(!can_commit(&state));
+    }
+
+    #[test]
+    fn commit_and_push_pushes_only_after_the_commit_succeeded() {
+        let cwd = PathBuf::from(".");
+        let ready = || {
+            let mut state = GitState::default();
+            state.status.files.push(file("a.txt", "M "));
+            state.commit_message = text_editor::Content::with_text("Subject");
+            state
+        };
+        let mut state = ready();
+        let _ = update(&mut state, Message::ToggleCommitMenu, cwd.clone());
+        assert!(state.commit_menu);
+        let _ = update(&mut state, Message::CommitAndPush, cwd.clone());
+        assert!(state.committing && state.push_after_commit && !state.commit_menu);
+        let _ = update(&mut state, Message::Committed(Ok(())), cwd.clone());
+        assert!(state.committing && !state.push_after_commit, "the push runs next");
+        let _ = update(&mut state, Message::SyncDone(remote::Sync::Push, Ok(())), cwd.clone());
+        assert!(!state.committing);
+
+        // A failed commit (a hook, say) pushes nothing, and neither does a later plain commit.
+        let mut state = ready();
+        let _ = update(&mut state, Message::CommitAndPush, cwd.clone());
+        let _ = update(&mut state, Message::Committed(Err("lint failed".into())), cwd.clone());
+        assert!(!state.committing && !state.push_after_commit);
+        let _ = update(&mut state, Message::Commit, cwd.clone());
+        let _ = update(&mut state, Message::Committed(Ok(())), cwd.clone());
+        assert!(!state.committing, "a plain commit does not push");
+
+        // Nothing to commit: nothing starts and nothing is left armed.
+        let mut state = GitState::default();
+        let _ = update(&mut state, Message::CommitAndPush, cwd);
+        assert!(!state.committing && !state.push_after_commit);
     }
 
     #[test]
