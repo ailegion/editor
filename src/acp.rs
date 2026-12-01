@@ -1396,6 +1396,9 @@ pub fn view<'a>(state: &'a AcpState, cwd: PathBuf, composer: crate::ai_composer:
         let card: Element<'_, Message> = match entry {
             Entry::ToolCall { title, status, details, diffs, kind, .. } => {
                 let expanded = state.expanded_thinking.contains(&i);
+                // A command or patch sent as the title shows as one short line; the rest expands.
+                let (title, overflow) = crate::ai_approval::split_title(title, String::new());
+                let has_details = !details.is_empty() || !overflow.is_empty();
                 let lucide = iced::Font::with_name("lucide");
                 let icon = |glyph: lucide_icons::Icon| text(char::from(glyph)).font(lucide).size(13);
                 // A spinner until the tool has finished, then a check or a red error mark.
@@ -1406,12 +1409,12 @@ pub fn view<'a>(state: &'a AcpState, cwd: PathBuf, composer: crate::ai_composer:
                 };
                 let summary = row![
                     icon(kind.icon()),
-                    text(title.clone()).size(12).width(Length::Fill),
+                    text(title).size(12).width(Length::Fill),
                     indicator,
                 ].spacing(8).align_y(iced::Alignment::Center);
                 let mut card = column![button(summary).padding(0).width(Length::Fill)
                     .style(crate::flat_button_style)
-                    .on_press_maybe((!details.is_empty()).then_some(Message::ToggleThinking(i)))].spacing(10);
+                    .on_press_maybe(has_details.then_some(Message::ToggleThinking(i)))].spacing(10);
                 for (index, diff) in diffs.iter().enumerate() {
                     let (added, removed) = diff.stats();
                     card = card.push(button(row![
@@ -1421,8 +1424,8 @@ pub fn view<'a>(state: &'a AcpState, cwd: PathBuf, composer: crate::ai_composer:
                     ].spacing(6).align_y(iced::Alignment::Center)).padding([3, 6]).style(crate::flat_button_style)
                         .on_press(Message::ViewDiff(i, index)));
                 }
-                if expanded && !details.is_empty() {
-                    card = card.push(container(text(details.clone()).size(12).font(iced::Font::MONOSPACE)).padding(8).width(Length::Fill).style(container::dark));
+                if expanded && has_details {
+                    card = card.push(container(text(card_details(&overflow, details)).size(12).font(iced::Font::MONOSPACE)).padding(8).width(Length::Fill).style(container::dark));
                 }
                 container(card).padding(10).width(Length::Fill).style(|theme: &iced::Theme| {
                     let palette = theme.extended_palette();
@@ -1559,6 +1562,12 @@ pub fn view<'a>(state: &'a AcpState, cwd: PathBuf, composer: crate::ai_composer:
     ));
 
     container(column![header, messages, bottom.spacing(6)].spacing(8)).padding(8).height(Length::Fill).into()
+}
+
+/// What an expanded tool card shows: the whole title when the card's own line had to cut it
+/// (`overflow`, see [`crate::ai_approval::split_title`]), then the tool's details.
+fn card_details(overflow: &str, details: &str) -> String {
+    [overflow, details].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 fn tool_details(content: &[agent_client_protocol::schema::v1::ToolCallContent], input: Option<&serde_json::Value>) -> String {
@@ -2430,6 +2439,20 @@ mod tests {
         state.poll();
         assert_eq!(state.diff(0, 0), diffs.first());
         assert_eq!(state.diff(0, 1), None);
+    }
+
+    #[test]
+    fn a_command_sent_as_the_title_is_one_line_and_kept_whole_in_the_details() {
+        let command = "T=tmp; cat > seed.sql <<'EOF'\nINSERT INTO users VALUES (1);\nEOF";
+        let (title, overflow) = crate::ai_approval::split_title(command, String::new());
+        assert_eq!(title, "T=tmp; cat > seed.sql <<'EOF'…");
+        assert_eq!(card_details(&overflow, "exit code 0"), format!("{command}\n\nexit code 0"));
+        assert_eq!(card_details(&overflow, ""), command);
+        // A normal title is untouched and adds nothing to the details.
+        let (title, overflow) = crate::ai_approval::split_title("Read main.rs", String::new());
+        assert_eq!((title.as_str(), overflow.as_str()), ("Read main.rs", ""));
+        assert_eq!(card_details(&overflow, "fn main() {}"), "fn main() {}");
+        assert_eq!(card_details("", ""), "");
     }
 
     #[test]

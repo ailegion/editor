@@ -311,14 +311,14 @@ pub fn view<'a>(state: &'a GitState, selected: Option<&str>) -> Element<'a, Mess
     let label = state.status.branch.label();
     let mut branch = row![
         text(branch_icon).font(iced::Font::with_name("lucide")).size(14),
-        text(if label.is_empty() { "No branch".to_string() } else { label.clone() }).size(13),
+        clipped(text(if label.is_empty() { "No branch".to_string() } else { label.clone() }).size(13).wrapping(iced::widget::text::Wrapping::None)),
     ].spacing(8).align_y(iced::Alignment::Center);
     let (ahead, behind) = (state.status.branch.ahead, state.status.branch.behind);
     if ahead > 0 || behind > 0 {
         branch = branch.push(text(format!("↑{ahead} ↓{behind}")).size(12).style(crate::metadata_text_style));
     }
     let chevron: char = lucide_icons::Icon::ChevronDown.into();
-    let branch_button = button(branch.push(Space::new().width(Length::Fill))
+    let branch_button = button(branch
         .push(text(chevron).font(iced::Font::with_name("lucide")).size(12).style(crate::metadata_text_style)))
         .padding([6, 8]).width(Length::Fill).style(move |theme, status| branch_selector_style(theme, status, state.picker.open))
         .on_press_maybe((!state.committing).then_some(Message::ToggleBranches));
@@ -370,7 +370,7 @@ pub fn view<'a>(state: &'a GitState, selected: Option<&str>) -> Element<'a, Mess
                 button(row![
                     text(chevron).font(lucide).size(12),
                     text(folder).font(lucide).size(13).style(iced::widget::text::secondary),
-                    text(name.clone()).size(13).width(Length::Fill),
+                    clipped(text(name.clone()).size(13).wrapping(iced::widget::text::Wrapping::None)),
                     text(files.len().to_string()).size(11).style(crate::metadata_text_style),
                 ].spacing(6).align_y(iced::Alignment::Center))
                 .padding([4, 6]).width(Length::Fill).style(crate::flat_button_style)
@@ -382,13 +382,13 @@ pub fn view<'a>(state: &'a GitState, selected: Option<&str>) -> Element<'a, Mess
                 let path = Path::new(&file.path);
                 let name = path.file_name().and_then(|name| name.to_str()).unwrap_or(&file.path);
                 let parent = path.parent().and_then(|path| path.to_str()).unwrap_or("");
-                let mut label = row![text(name).size(13)].spacing(6).align_y(iced::Alignment::Center);
+                let mut label = row![text(name).size(13).wrapping(iced::widget::text::Wrapping::None)].spacing(6).align_y(iced::Alignment::Center);
                 // The tree already shows the directory; the flat list needs it on the row.
                 if !state.tree_view && !parent.is_empty() {
-                    label = label.push(text(parent).size(11).style(crate::metadata_text_style));
+                    label = label.push(text(parent).size(11).style(crate::metadata_text_style).wrapping(iced::widget::text::Wrapping::None));
                 }
                 button(row![
-                        label.width(Length::Fill),
+                        clipped(label),
                         // Checking a conflicted file's box runs `git add`, i.e. marks it resolved.
                         text(if file.conflicted() { "conflict" } else { file.status.trim() }).size(12).style(|theme: &iced::Theme| {
                             let palette = theme.extended_palette();
@@ -474,6 +474,12 @@ pub fn view<'a>(state: &'a GitState, selected: Option<&str>) -> Element<'a, Mess
             .padding(iced::Padding { left: 8.0, right: 8.0, bottom: 8.0, top: 0.0 })
             .height(Length::Fill),
     ].height(Length::Fill).into()
+}
+
+/// Fills its slot and cuts `content` off at the edge, so a long branch or file name neither
+/// wraps nor draws over the controls beside it.
+fn clipped<'a>(content: impl Into<Element<'a, Message>>) -> container::Container<'a, Message> {
+    container(content).width(Length::Fill).clip(true)
 }
 
 /// Leave the overlay scrollbar its own gutter beside the discard buttons.
@@ -727,6 +733,14 @@ mod tests {
             assert_eq!(open.background, hovered.background);
             assert_eq!(resting.background, Some(iced::Color { a: 0.03, ..theme.extended_palette().background.base.text }.into()));
         }
+    }
+
+    #[test]
+    fn long_names_fill_their_slot_instead_of_growing_past_it() {
+        use iced::advanced::Widget;
+        let name = clipped(text("20261111121703_admin_indexes_containers.sql"));
+        let size = Widget::<Message, iced::Theme, iced::Renderer>::size(&name);
+        assert_eq!((size.width, size.height), (Length::Fill, Length::Shrink));
     }
 
     #[test]

@@ -133,7 +133,7 @@ pub fn view<'a, M: Clone + 'a>(card: Card<M>) -> Element<'a, M> {
 
 /// First line of `title`, cut to [`TITLE_CHARS`]; when anything was cut, the full title is
 /// prepended to `details` so nothing is hidden.
-fn split_title(title: &str, details: String) -> (String, String) {
+pub fn split_title(title: &str, details: String) -> (String, String) {
     let first = title.lines().next().unwrap_or_default();
     let short: String = first.chars().take(TITLE_CHARS).collect();
     if short.len() == title.len() {
