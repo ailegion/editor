@@ -898,10 +898,9 @@ pub fn view<'a>(state: &'a ChatState, composer: crate::ai_composer::Context<'a>)
         &state.attachments, composer, Message::Composer,
     ));
 
-    container(column![header, messages, bottom].spacing(8))
+    crate::ai_composer::drop_target(container(column![header, messages, bottom].spacing(8))
         .padding(8)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill), composer.sources, Message::Composer)
 }
 
 /// One tool call the model has requested, accumulated across streamed SSE deltas: `id` and

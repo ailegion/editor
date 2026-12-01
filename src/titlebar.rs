@@ -158,7 +158,7 @@ impl<M> Widget<M, Theme, Renderer> for Marker<'_, M> {
 }
 
 #[cfg(windows)]
-pub use native::{install, maximized};
+pub use native::{install, maximized, pointer};
 
 #[cfg(not(windows))]
 pub fn maximized() -> bool { false }
@@ -174,7 +174,7 @@ mod native {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, IsZoomed, PostMessageW, SetWindowPos, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
+        GetClientRect, GetCursorPos, IsZoomed, PostMessageW, SetWindowPos, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
         HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SM_CXPADDEDBORDER,
         SM_CYFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_CLOSE, WM_MOUSEMOVE,
         WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
@@ -206,6 +206,20 @@ mod native {
         let hwnd = WINDOW.load(Ordering::Relaxed) as HWND;
         // SAFETY: IsZoomed only reads window state and accepts any handle, including null.
         !hwnd.is_null() && unsafe { IsZoomed(hwnd) } != 0
+    }
+
+    /// The pointer's position in the window, in Iced's logical pixels, asked from Windows:
+    /// no mouse events arrive while files are dragged over the window.
+    pub fn pointer() -> Option<Point> {
+        let hwnd = WINDOW.load(Ordering::Relaxed) as HWND;
+        if hwnd.is_null() { return None; }
+        let mut point = POINT { x: 0, y: 0 };
+        // SAFETY: the calls only write to `point`; `hwnd` is the hooked main window.
+        unsafe {
+            if GetCursorPos(&mut point) == 0 || ScreenToClient(hwnd, &mut point) == 0 { return None; }
+            let scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+            Some(Point::new(point.x as f32 / scale, point.y as f32 / scale))
+        }
     }
 
     fn button(code: WPARAM) -> Option<Button> {

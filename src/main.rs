@@ -3549,7 +3549,7 @@ fn view(state: &State) -> Element<'_, Message> {
                 .height(Length::Fill)
                 .style(move |theme| sidebar_panel_style(theme, state.ws.sidebar_mode))
                 .into(),
-            PaneKind::Main => view_editor(state),
+            PaneKind::Main => ai_composer::drop_hint(view_editor(state)),
             PaneKind::Ai => container(view_ai_sidebar(state))
                 .padding(1)
                 .height(Length::Fill)
@@ -4996,7 +4996,7 @@ fn open_folder(state: &mut State, path: PathBuf) -> Task<Message> {
 }
 
 /// Files dropped on the window open in the editor, unless a widget took the drop first: the
-/// AI composer captures drops on itself to attach them (`ai_composer::DropTarget`).
+/// AI panel captures drops on itself to attach them (`ai_composer::DropTarget`).
 fn handle_raw_drop_event(
     event: iced::Event,
     status: iced::event::Status,

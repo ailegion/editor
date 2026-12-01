@@ -334,9 +334,15 @@ pub fn view<'a>(state: &'a GitState, selected: Option<&str>) -> Element<'a, Mess
         container(sync_items).padding(4).style(crate::overlay_style),
         state.sync_menu,
     ).width(140).alignment(iced_aw::drop_down::Alignment::Bottom).on_dismiss(Message::CloseSyncMenu);
+    // While git runs (commit, push, switch…), a spinner takes the refresh button's place.
+    let refresh: Element<'a, Message> = if state.committing {
+        container(iced::widget::canvas(crate::workspaces::Spinner).width(12).height(12)).center_x(26).center_y(26).into()
+    } else {
+        crate::icon_control(lucide_icons::Icon::RefreshCw, "Refresh source control", Some(Message::Refresh), false)
+    };
     let header = row![
         branch,
-        crate::icon_control(lucide_icons::Icon::RefreshCw, "Refresh source control", Some(Message::Refresh), false),
+        refresh,
         sync_menu,
     ].spacing(4).align_y(iced::Alignment::Center);
     let mut files_col = column![].spacing(2);
@@ -757,6 +763,16 @@ mod tests {
         let failed = GitState { error: Some("fatal: not a git repository".into()), ..GitState::default() };
         assert!(crate::tree_focus::keeps_focus(view(&plain, None), view(&failed, None)));
         assert!(crate::tree_focus::keeps_focus(view(&failed, None), view(&plain, None)));
+    }
+
+    #[test]
+    fn the_progress_spinner_coming_or_going_keeps_the_commit_message_focused() {
+        let idle = GitState::default();
+        let mut busy = GitState::default();
+        let _ = update(&mut busy, Message::Sync(remote::Sync::Push), PathBuf::from("."));
+        assert!(busy.committing, "a push in progress is what shows the spinner");
+        assert!(crate::tree_focus::keeps_focus(view(&idle, None), view(&busy, None)));
+        assert!(crate::tree_focus::keeps_focus(view(&busy, None), view(&idle, None)));
     }
 
     fn git(root: &Path, args: &[&str]) -> String {

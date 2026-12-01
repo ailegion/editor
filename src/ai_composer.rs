@@ -90,11 +90,21 @@ pub fn view<'a, M: Clone + 'a>(
         text(if context.sources.is_empty() { "Drop files or images here" } else { "Drop to add to this message" }).size(11).style(iced::widget::text::secondary),
         Space::new().width(Length::Fill),
     ].spacing(4).align_y(iced::Alignment::Center));
-    Element::new(DropTarget {
-        content: container(content).padding(6).width(Length::Fill).into(),
-        sources: context.sources,
-        on_drop: Box::new(move |paths| on_action(Action::Drop(paths))),
-    })
+    container(content).padding(6).width(Length::Fill).into()
+}
+
+/// Makes the whole AI panel (`content`) take file drops as attachments, outlined while files
+/// hover over it. `sources` are the project-tree files being dragged, if any.
+pub fn drop_target<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>, sources: &'a [PathBuf], on_action: impl Fn(Action) -> M + 'a,
+) -> Element<'a, M> {
+    Element::new(DropTarget { content: content.into(), sources, on_drop: Some(Box::new(move |paths| on_action(Action::Drop(paths)))) })
+}
+
+/// Outlines `content` while files from outside hover over it, to show the drop lands there.
+/// The drop itself is not taken: the app opens it (see `handle_raw_drop_event`).
+pub fn drop_hint<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    Element::new(DropTarget { content: content.into(), sources: &[], on_drop: None })
 }
 
 /// Intercept drops before the text editor consumes mouse releases. All normal
@@ -102,11 +112,39 @@ pub fn view<'a, M: Clone + 'a>(
 struct DropTarget<'a, M> {
     content: Element<'a, M>,
     sources: &'a [PathBuf],
-    on_drop: Box<dyn Fn(Vec<PathBuf>) -> M + 'a>,
+    /// `None` only outlines the target.
+    on_drop: Option<Box<dyn Fn(Vec<PathBuf>) -> M + 'a>>,
 }
 
 #[derive(Default)]
 struct State { external_drag: bool }
+
+/// Where the pointer is while files from outside are dragged or dropped. The system sends no
+/// mouse events during such a drag, so Iced's cursor still holds the position from before it;
+/// the system is asked instead (`os`), where that is possible.
+fn drag_pointer(external: bool, os: impl FnOnce() -> Option<iced::Point>, cursor: mouse::Cursor) -> Option<iced::Point> {
+    if external { os().or(cursor.position()) } else { cursor.position() }
+}
+
+/// The pointer's position in the window, in Iced's logical pixels, straight from the system.
+#[cfg(windows)]
+fn os_pointer() -> Option<iced::Point> { crate::titlebar::pointer() }
+
+#[cfg(target_os = "macos")]
+fn os_pointer() -> Option<iced::Point> {
+    use objc2_app_kit::{NSApplication, NSEvent};
+    let mtm = objc2::MainThreadMarker::new()?;
+    // Screen coordinates, y up; a window's content rectangle is in the same space.
+    let mouse = NSEvent::mouseLocation();
+    NSApplication::sharedApplication(mtm).windows().iter().filter(|window| window.isVisible()).find_map(|window| {
+        let content = window.contentRectForFrameRect(window.frame());
+        let (x, y) = (mouse.x - content.origin.x, content.origin.y + content.size.height - mouse.y);
+        (x >= 0.0 && y >= 0.0 && x <= content.size.width && y <= content.size.height).then(|| iced::Point::new(x as f32, y as f32))
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn os_pointer() -> Option<iced::Point> { None }
 
 fn dropped_paths(event: &Event, over: bool, sources: &[PathBuf]) -> Option<Vec<PathBuf>> {
     if !over { return None; }
@@ -136,10 +174,14 @@ impl<M> Widget<M, Theme, Renderer> for DropTarget<'_, M> {
             Event::Window(iced::window::Event::FilesHoveredLeft | iced::window::Event::FileDropped(_)) => { state.external_drag = false; shell.request_redraw(); }
             _ => {}
         }
-        if let Some(paths) = dropped_paths(event, cursor.is_over(layout.bounds()) && cursor.is_over(*viewport), self.sources) {
-            shell.publish((self.on_drop)(paths));
-            shell.capture_event();
-            return;
+        if let Some(on_drop) = &self.on_drop {
+            let external = matches!(event, Event::Window(iced::window::Event::FileDropped(_)));
+            let over = drag_pointer(external, os_pointer, cursor).is_some_and(|point| layout.bounds().contains(point) && viewport.contains(point));
+            if let Some(paths) = dropped_paths(event, over, self.sources) {
+                shell.publish(on_drop(paths));
+                shell.capture_event();
+                return;
+            }
         }
         self.content.as_widget_mut().update(&mut tree.children[0], event, layout, cursor, renderer, clipboard, shell, viewport);
     }
@@ -149,7 +191,8 @@ impl<M> Widget<M, Theme, Renderer> for DropTarget<'_, M> {
     }
     fn draw(&self, tree: &Tree, renderer: &mut Renderer, theme: &Theme, style: &renderer::Style, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle) {
         self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
-        if (tree.state.downcast_ref::<State>().external_drag || !self.sources.is_empty()) && cursor.is_over(layout.bounds()) {
+        let external = tree.state.downcast_ref::<State>().external_drag;
+        if (external || !self.sources.is_empty()) && drag_pointer(external, os_pointer, cursor).is_some_and(|point| layout.bounds().contains(point)) {
             use iced::advanced::Renderer as _;
             renderer.fill_quad(renderer::Quad {
                 bounds: layout.bounds(),
@@ -212,5 +255,26 @@ mod tests {
         assert_eq!(dropped_paths(&external, true, &[]), Some(vec![sources[1].clone()]));
         assert_eq!(dropped_paths(&external, false, &[]), None);
         assert_eq!(dropped_paths(&Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)), true, &sources), None);
+    }
+
+    #[test]
+    fn a_file_drag_from_outside_uses_the_systems_pointer_not_the_stale_cursor() {
+        let stale = mouse::Cursor::Available(iced::Point::new(10.0, 10.0));
+        let real = iced::Point::new(900.0, 400.0);
+        assert_eq!(drag_pointer(true, || Some(real), stale), Some(real));
+        // Where the system cannot be asked, the cursor is all there is.
+        assert_eq!(drag_pointer(true, || None, stale), Some(iced::Point::new(10.0, 10.0)));
+        // Ordinary mouse events, a drag from the project tree included, never ask the system.
+        assert_eq!(drag_pointer(false, || panic!("not asked"), stale), Some(iced::Point::new(10.0, 10.0)));
+        assert_eq!(drag_pointer(false, || None, mouse::Cursor::Unavailable), None);
+    }
+
+    /// The panel-wide target and the editor's outline wrap their content without resizing it.
+    #[test]
+    fn the_drop_target_and_hint_keep_their_contents_size() {
+        let panel = || container(text("conversation")).width(Length::Fill).height(Length::Fill);
+        let size = Size::new(Length::Fill, Length::Fill);
+        assert_eq!(drop_target(panel(), &[], |_| ()).as_widget().size(), size);
+        assert_eq!(drop_hint::<()>(panel()).as_widget().size(), size);
     }
 }

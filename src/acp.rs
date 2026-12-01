@@ -1561,7 +1561,7 @@ pub fn view<'a>(state: &'a AcpState, cwd: PathBuf, composer: crate::ai_composer:
         &state.attachments, composer, Message::Composer,
     ));
 
-    container(column![header, messages, bottom.spacing(6)].spacing(8)).padding(8).height(Length::Fill).into()
+    crate::ai_composer::drop_target(container(column![header, messages, bottom.spacing(6)].spacing(8)).padding(8).height(Length::Fill), composer.sources, Message::Composer)
 }
 
 /// What an expanded tool card shows: the whole title when the card's own line had to cut it
