@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use iced::advanced::{layout, mouse, overlay, renderer, widget::{self, Tree}, Clipboard, Layout, Shell, Widget};
-use iced::widget::{column, container, row, text, Space};
+use iced::widget::{column, container, row, text};
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
 use crate::ai_context::Attachment;
 
@@ -46,8 +46,12 @@ pub struct Context<'a> {
     pub mentions: &'a [String],
 }
 
+/// The message box: one rounded card holding the borderless `editor` (see [`input_style`]) over
+/// a row of controls: attach and reference, then the panel's `leading` text (cut off when
+/// there is no room) and its `trailing` controls, which end with the send button.
 pub fn view<'a, M: Clone + 'a>(
-    input: Element<'a, M>, attachments: &'a [Attachment], context: Context<'a>,
+    editor: Element<'a, M>, leading: Element<'a, M>, trailing: Element<'a, M>,
+    attachments: &'a [Attachment], context: Context<'a>,
     on_action: impl Fn(Action) -> M + Copy + 'a,
 ) -> Element<'a, M> {
     let mut chips = column![].spacing(4);
@@ -84,13 +88,52 @@ pub fn view<'a, M: Clone + 'a>(
     if !extras.is_empty() {
         content = content.push("extras", iced::widget::column(extras).spacing(6));
     }
-    content = content.push("input", input).push("controls", row![
+    let controls = row![
         crate::icon_control(lucide_icons::Icon::Paperclip, "Attach image or file", Some(on_action(Action::Attach)), false),
         crate::icon_control(lucide_icons::Icon::Code, "Reference selection or active file", context.can_reference.then(|| on_action(Action::Reference)), false),
-        text(if context.sources.is_empty() { "Drop files or images here" } else { "Drop to add to this message" }).size(11).style(iced::widget::text::secondary),
-        Space::new().width(Length::Fill),
-    ].spacing(4).align_y(iced::Alignment::Center));
-    container(content).padding(6).width(Length::Fill).into()
+        container(leading).width(Length::Fill).clip(true),
+        trailing,
+    ].spacing(4).align_y(iced::Alignment::Center);
+    content = content.push("input", container(column![editor, controls].spacing(4)).padding(8).width(Length::Fill).style(card_style));
+    container(content).width(Length::Fill).into()
+}
+
+fn card_style(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.weak.color.into()),
+        border: iced::Border { color: palette.background.strong.color, width: 1.0, radius: 10.0.into() },
+        ..Default::default()
+    }
+}
+
+/// The message input inside the card: no box of its own.
+pub fn input_style(theme: &Theme, status: iced::widget::text_editor::Status) -> iced::widget::text_editor::Style {
+    let mut style = iced::widget::text_editor::default(theme, status);
+    style.background = iced::Color::TRANSPARENT.into();
+    style.border = iced::Border::default();
+    style
+}
+
+/// The round, filled send (or stop) button that ends the card's controls.
+pub fn round_control<'a, M: Clone + 'a>(icon: lucide_icons::Icon, label: &'a str, message: Option<M>) -> Element<'a, M> {
+    let glyph: char = icon.into();
+    let control = iced::widget::button(container(text(glyph).font(iced::Font::with_name("lucide")).size(14))
+        .center_x(Length::Fill).center_y(Length::Fill))
+        .width(26).height(26).padding(0).style(round_style).on_press_maybe(message);
+    iced::widget::tooltip(control, container(text(label).size(12)).padding([4, 8]).style(container::rounded_box),
+        iced::widget::tooltip::Position::FollowCursor).into()
+}
+
+fn round_style(theme: &Theme, status: iced::widget::button::Status) -> iced::widget::button::Style {
+    use iced::widget::button::Status;
+    let palette = theme.extended_palette();
+    let (background, text_color) = match status {
+        Status::Disabled => (palette.background.strong.color, iced::Color { a: 0.5, ..palette.background.base.text }),
+        Status::Hovered | Status::Pressed => (palette.primary.strong.color, palette.primary.strong.text),
+        Status::Active => (palette.primary.base.color, palette.primary.base.text),
+    };
+    iced::widget::button::Style { background: Some(background.into()), text_color, border: iced::Border::default().rounded(13), ..Default::default() }
 }
 
 /// Makes the whole AI panel (`content`) take file drops as attachments, outlined while files
@@ -215,8 +258,7 @@ mod tests {
         input: &'a iced::widget::text_editor::Content, mentions: &'a [String], attachments: &'a [Attachment], theme: &'a iced::Theme,
     ) -> Element<'a, ()> {
         let context = Context { sources: &[], can_reference: false, theme, mentions };
-        let input = iced::widget::column![iced::widget::text_editor(input), row![text("Ready")]].into();
-        view(input, attachments, context, |_| ())
+        view(iced::widget::text_editor(input).into(), text("Ready").into(), row![].into(), attachments, context, |_| ())
     }
 
     #[test]
@@ -267,6 +309,30 @@ mod tests {
         // Ordinary mouse events, a drag from the project tree included, never ask the system.
         assert_eq!(drag_pointer(false, || panic!("not asked"), stale), Some(iced::Point::new(10.0, 10.0)));
         assert_eq!(drag_pointer(false, || None, mouse::Cursor::Unavailable), None);
+    }
+
+    #[test]
+    fn the_input_has_no_box_of_its_own_and_send_is_a_filled_round_button() {
+        use iced::widget::{button, text_editor};
+        for theme in [iced::Theme::Light, iced::Theme::Dark] {
+            let palette = theme.extended_palette();
+            for status in [text_editor::Status::Active, text_editor::Status::Hovered, text_editor::Status::Focused { is_hovered: false }] {
+                let input = input_style(&theme, status);
+                assert_eq!(input.background, iced::Color::TRANSPARENT.into());
+                assert_eq!(input.border.width, 0.0);
+                assert_eq!(input.value, text_editor::default(&theme, status).value);
+            }
+            let card = card_style(&theme);
+            assert_eq!(card.background, Some(palette.background.weak.color.into()));
+            assert_eq!((card.border.width, card.border.radius), (1.0, iced::border::Radius::from(10.0)));
+            let send = round_style(&theme, button::Status::Active);
+            assert_eq!(send.background, Some(palette.primary.base.color.into()));
+            assert_eq!(send.text_color, palette.primary.base.text);
+            assert_eq!(send.border.radius, iced::border::Radius::from(13.0));
+            let disabled = round_style(&theme, button::Status::Disabled);
+            assert_ne!(disabled.background, send.background);
+            assert!(disabled.text_color.a < 1.0);
+        }
     }
 
     /// The panel-wide target and the editor's outline wrap their content without resizing it.

@@ -1541,23 +1541,22 @@ pub fn view<'a>(state: &'a AcpState, cwd: PathBuf, composer: crate::ai_composer:
 
     let awaiting_permission = state.pending_permission.is_some();
     let send_button = if state.streaming {
-        crate::icon_control(lucide_icons::Icon::CircleStop, "Stop response", (!state.stopping).then_some(Message::Stop), false)
+        crate::ai_composer::round_control(lucide_icons::Icon::Square, "Stop response", (!state.stopping).then_some(Message::Stop))
     } else {
-        crate::icon_control(lucide_icons::Icon::SendHorizonal, "Send message (Cmd/Ctrl+Enter)",
-            (state.login_result.is_none() && !state.model_switching && !state.effort_switching && !awaiting_permission && (!state.input.text().trim().is_empty() || !state.attachments.is_empty())).then_some(Message::Send), false)
+        crate::ai_composer::round_control(lucide_icons::Icon::ArrowUp, "Send message (Cmd/Ctrl+Enter)",
+            (state.login_result.is_none() && !state.model_switching && !state.effort_switching && !awaiting_permission && (!state.input.text().trim().is_empty() || !state.attachments.is_empty())).then_some(Message::Send))
     };
     bottom = bottom.push("composer", crate::ai_composer::view(
-        column![
-            text_editor(&state.input)
-                .size(13)
-                .placeholder("Ask your assistant… (Cmd/Ctrl+Enter to send)")
-                .on_action(Message::InputChanged)
-                .min_height(50.0).max_height(290.0)
-                .key_binding(|key_press| crate::ai_composer::key_binding(key_press, Message::Send, Message::Composer)),
-            row![text(state.status_label(awaiting_permission)).size(12).style(iced::widget::text::secondary), Space::new().width(Length::Fill), model_button].push(effort_button).push(usage_ring)
-                .push(crate::ai_approval::autopilot_toggle(state.autopilot, Message::Autopilot)).push(send_button).spacing(6).align_y(iced::Alignment::Center),
-        ]
-        .spacing(4).into(),
+        text_editor(&state.input)
+            .size(13)
+            .placeholder("Ask your assistant… (Cmd/Ctrl+Enter to send)")
+            .on_action(Message::InputChanged)
+            .min_height(50.0).max_height(290.0)
+            .style(crate::ai_composer::input_style)
+            .key_binding(|key_press| crate::ai_composer::key_binding(key_press, Message::Send, Message::Composer)).into(),
+        text(state.status_label(awaiting_permission)).size(12).style(iced::widget::text::secondary).wrapping(iced::widget::text::Wrapping::None).into(),
+        row![model_button].push(effort_button).push(usage_ring)
+            .push(crate::ai_approval::autopilot_toggle(state.autopilot, Message::Autopilot)).push(send_button).spacing(6).align_y(iced::Alignment::Center).into(),
         &state.attachments, composer, Message::Composer,
     ));
 

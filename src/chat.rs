@@ -869,32 +869,29 @@ pub fn view<'a>(state: &'a ChatState, composer: crate::ai_composer::Context<'a>)
         bottom = bottom.push("extras", iced::widget::column(extras).spacing(4));
     }
     bottom = bottom.push("composer", crate::ai_composer::view(
-        column![
-            text_editor(&state.input)
-                .size(13)
-                .placeholder("Ask about your project… (Cmd/Ctrl+Enter to send)")
-                .on_action(Message::InputChanged)
-                .min_height(50.0).max_height(290.0)
-                .key_binding(|key_press| crate::ai_composer::key_binding(key_press, Message::Send, Message::Composer)),
-            row![
-                text(if state.model.is_empty() {
-                    "No model selected".to_string()
-                } else {
-                    state.model.clone()
-                })
-                .size(12).style(crate::metadata_text_style),
-                Space::new().width(Length::Fill),
-                crate::ai_approval::autopilot_toggle(state.autopilot, Message::Autopilot),
-                if state.streaming {
-                    crate::icon_control(lucide_icons::Icon::CircleStop, "Stop response", Some(Message::Stop), false)
-                } else {
-                    crate::icon_control(lucide_icons::Icon::SendHorizonal, "Send message (Cmd/Ctrl+Enter)",
-                        (!state.model.trim().is_empty() && !state.base_url.trim().is_empty() && (!state.input.text().trim().is_empty() || !state.attachments.is_empty())).then_some(Message::Send), false)
-                },
-            ]
-            .spacing(6).align_y(iced::Alignment::Center),
+        text_editor(&state.input)
+            .size(13)
+            .placeholder("Ask about your project… (Cmd/Ctrl+Enter to send)")
+            .on_action(Message::InputChanged)
+            .min_height(50.0).max_height(290.0)
+            .style(crate::ai_composer::input_style)
+            .key_binding(|key_press| crate::ai_composer::key_binding(key_press, Message::Send, Message::Composer)).into(),
+        text(if state.model.is_empty() {
+            "No model selected".to_string()
+        } else {
+            state.model.clone()
+        })
+        .size(12).style(crate::metadata_text_style).wrapping(iced::widget::text::Wrapping::None).into(),
+        row![
+            crate::ai_approval::autopilot_toggle(state.autopilot, Message::Autopilot),
+            if state.streaming {
+                crate::ai_composer::round_control(lucide_icons::Icon::Square, "Stop response", Some(Message::Stop))
+            } else {
+                crate::ai_composer::round_control(lucide_icons::Icon::ArrowUp, "Send message (Cmd/Ctrl+Enter)",
+                    (!state.model.trim().is_empty() && !state.base_url.trim().is_empty() && (!state.input.text().trim().is_empty() || !state.attachments.is_empty())).then_some(Message::Send))
+            },
         ]
-        .spacing(4).into(),
+        .spacing(6).align_y(iced::Alignment::Center).into(),
         &state.attachments, composer, Message::Composer,
     ));
 
