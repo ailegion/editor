@@ -26,6 +26,7 @@ pub fn run_with_env(cwd: &Path, args: &[&str], stdin: Option<&[u8]>, access: Acc
     command
         .args(args)
         .envs(env.iter().map(|(key, value)| (key, value)))
+        .env("PATH", crate::agent_launch::path())
         .current_dir(cwd)
         // A GUI process has no terminal to answer credential or pager prompts; fail instead.
         .env("GIT_TERMINAL_PROMPT", "0")

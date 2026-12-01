@@ -126,6 +126,10 @@ impl Diagnostics {
 
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
 
+/// The user's shell `PATH` in front of the inherited one, looked up once. Also given to
+/// `git`, so hooks (husky and the like) find the programs they find in a terminal.
+pub fn path() -> &'static OsStr { &launch().path }
+
 fn launch() -> &'static Launch {
     LAUNCH.get_or_init(|| {
         let inherited = std::env::var_os("PATH").unwrap_or_default();

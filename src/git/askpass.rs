@@ -52,6 +52,8 @@ impl Outcome {
 struct RunState {
     /// `(ssh process, key)` pairs already asked for.
     asked: HashSet<(u32, String)>,
+    /// Keys whose passphrase was first remembered during this command: not yet shown to be right.
+    fresh: Vec<String>,
     outcome: Outcome,
 }
 
@@ -124,6 +126,16 @@ impl Run<'_> {
         ]
     }
 
+    /// The command failed: forget the passphrases first remembered during it, since a wrong
+    /// one would otherwise be answered again, unasked, for every later command.
+    fn forget_unproven(&self) {
+        let mut shared = self.server.shared.lock().unwrap();
+        let shared = &mut *shared;
+        if let Some(run) = shared.runs.get(&self.token) {
+            for key in &run.fresh { shared.remembered.remove(key); }
+        }
+    }
+
     pub fn finish(self) -> Outcome {
         self.server.shared.lock().unwrap().runs.remove(&self.token).map(|run| run.outcome).unwrap_or_default()
     }
@@ -189,7 +201,10 @@ fn serve(stream: TcpStream, shared: &Mutex<Shared>, sender: &mpsc::Sender<Reques
     let mut shared = shared.lock().unwrap();
     match answer {
         Some((passphrase, remember)) => {
-            if remember { shared.remembered.insert(key, passphrase.clone()); }
+            if remember {
+                shared.remembered.insert(key.clone(), passphrase.clone());
+                if let Some(run) = shared.runs.get_mut(&token) { run.fresh.push(key); }
+            }
             drop(shared);
             reply(&stream, Some(passphrase))
         }
@@ -220,6 +235,7 @@ pub fn with_prompts(command: impl FnOnce(&[(&str, OsString)]) -> Result<(), Stri
     let (Some(server), Ok(exe)) = (server, std::env::current_exe()) else { return command(&[]) };
     let run = server.begin();
     let result = command(&run.env(exe.into_os_string()));
+    if result.is_err() { run.forget_unproven(); }
     let outcome = run.finish();
     result.map_err(|error| outcome.explain(error))
 }
@@ -378,6 +394,37 @@ mod tests {
         let outcome = run.finish();
         assert!(outcome.cancelled);
         assert_eq!(outcome.explain("git failed".into()), "Passphrase entry cancelled\ngit failed");
+    }
+
+    #[test]
+    fn a_passphrase_remembered_in_a_failed_command_is_forgotten_unless_it_worked_before() {
+        let server = Server::start().unwrap();
+        // Wrong, with "remember", and ssh gives up without asking a second time.
+        let run = server.begin();
+        let helper = ask(&server, &token_of(&run), 7, PROMPT);
+        let request = wait_request(&server);
+        server.answer(request.id, Some(("wrong".into(), true)));
+        assert_eq!(helper.join().unwrap(), (0, "wrong\n".into()));
+        run.forget_unproven();
+        run.finish();
+
+        // The next command asks the user again instead of answering "wrong" by itself.
+        let run = server.begin();
+        let helper = ask(&server, &token_of(&run), 8, PROMPT);
+        let request = wait_request(&server);
+        server.answer(request.id, Some(("right".into(), true)));
+        assert_eq!(helper.join().unwrap(), (0, "right\n".into()));
+        run.finish();
+
+        // It worked once: a later command failing for another reason keeps it.
+        let run = server.begin();
+        assert_eq!(ask(&server, &token_of(&run), 9, PROMPT).join().unwrap(), (0, "right\n".into()));
+        run.forget_unproven();
+        run.finish();
+        let run = server.begin();
+        assert_eq!(ask(&server, &token_of(&run), 10, PROMPT).join().unwrap(), (0, "right\n".into()));
+        assert!(server.next_request().is_none());
+        run.finish();
     }
 
     #[test]
